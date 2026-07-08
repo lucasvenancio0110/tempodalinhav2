@@ -1,4 +1,4 @@
-name: Importar e melhorar Tempo da Linha
+name: Aplicar melhorias Tempo da Linha
 
 on:
   workflow_dispatch:
@@ -11,83 +11,78 @@ permissions:
   contents: write
 
 jobs:
-  build:
+  improve:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Baixar código original e aplicar melhorias
+      - name: Aplicar melhorias no index
         run: |
           python3 - <<'PY'
           import re
-          import urllib.request
           from pathlib import Path
 
-          url = 'https://raw.githubusercontent.com/lucasvenancio0110/tempodalinha/main/index.html'
-          html = urllib.request.urlopen(url, timeout=30).read().decode('utf-8')
+          path = Path('index.html')
+          html = path.read_text(encoding='utf-8').replace('\r\n', '\n')
 
-          html = html.replace(
-              '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">',
-              '<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">'
+          html = re.sub(
+            r'<meta name="viewport" content="[^"]+">',
+            '<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">',
+            html,
+            count=1
           )
 
           html = html.replace(
-              'html { min-height: 100%; scroll-behavior: smooth; }',
-              'html { min-height: 100%; scroll-behavior: smooth; touch-action: manipulation; -webkit-text-size-adjust: 100%; }'
+            'html { min-height: 100%; scroll-behavior: smooth; }',
+            'html { min-height: 100%; scroll-behavior: smooth; touch-action: manipulation; -webkit-text-size-adjust: 100%; }'
           )
 
-          html = html.replace(
+          if 'input, select, textarea { font-size: 16px !important; }' not in html:
+            html = html.replace(
               'button, input, select { font: inherit; }',
               'button, input, select { font: inherit; }\n    input, select, textarea { font-size: 16px !important; }'
-          )
+            )
 
-          html = html.replace(
+          if 'baseAt:' not in html:
+            html = html.replace(
               'collapsed: false\n    });',
               'collapsed: false,\n      baseAt: new Date().toISOString()\n    });'
-          )
-
-          html = html.replace(
+            )
+            html = html.replace(
               'traysCollapsed: machine.traysCollapsed !== false\n      };',
               'traysCollapsed: machine.traysCollapsed !== false,\n        baseAt: machine.baseAt || new Date().toISOString()\n      };'
+            )
+
+          html = html.replace(
+            'const baseDT = getBaseDateTime();\n      const tempoMin',
+            'const parsedBase = new Date(machine.baseAt);\n      const baseDT = Number.isNaN(parsedBase.getTime()) ? new Date() : parsedBase;\n      const tempoMin'
           )
 
           html = html.replace(
-              'const baseDT = getBaseDateTime();\n      const tempoMin',
-              'const parsedBase = new Date(machine.baseAt);\n      const baseDT = Number.isNaN(parsedBase.getTime()) ? new Date() : parsedBase;\n      const tempoMin'
+            'const restMin = Math.max(0, Math.floor((endDT - baseDT) / 60000));',
+            'const restMin = Math.max(0, Math.ceil((endDT - new Date()) / 60000));'
           )
 
           html = html.replace(
-              'const restMin = Math.max(0, Math.floor((endDT - baseDT) / 60000));\n      const reason = producible < remainingOP ? "mp" : "meta";\n      const status = getOperationalStatus(restMin);',
-              'const plannedMin = Math.max(0, Math.floor((endDT - baseDT) / 60000));\n      const restMin = Math.max(0, Math.ceil((endDT - new Date()) / 60000));\n      const reason = producible < remainingOP ? "mp" : "meta";\n      const status = endDT <= new Date() ? "done" : getOperationalStatus(restMin);'
+            'showRequest: restMin < 16 * 60,',
+            'showRequest: endDT > new Date() && restMin < 16 * 60,'
           )
 
           html = html.replace(
-              'showRequest: restMin < 16 * 60,',
-              'showRequest: endDT > new Date() && restMin < 16 * 60,'
+            '<div class="compactBaseGrid">',
+            '<div class="compactBaseGrid" style="display:none">'
           )
-
           html = html.replace(
-              'node.querySelector(\'[data-role="miniRest"]\').textContent = calc.valid && calc.endDT ? `${formatMinutes(calc.restMin)} restantes` : "Preencha os dados da máquina";',
-              'node.querySelector(\'[data-role="miniRest"]\').textContent = calc.valid && calc.endDT ? `${calc.endDT <= new Date() ? "Previsão atingida" : formatMinutes(calc.restMin) + " restantes"}` : "Preencha os dados da máquina";'
+            '<button class="btn btnGhost" id="useNowBtn" type="button">Usar agora</button>',
+            '<button class="btn btnGhost" id="useNowBtn" type="button" style="display:none">Usar agora</button>'
           )
-
           html = html.replace(
-              '<div class="compactBaseGrid">',
-              '<div class="compactBaseGrid" style="display:none">'
+            'document.querySelector("#useNowBtn").addEventListener("click", useNow);',
+            'document.querySelector("#useNowBtn")?.addEventListener("click", useNow);'
           )
 
-          html = html.replace(
-              '<button class="btn btnGhost" id="useNowBtn" type="button">Usar agora</button>',
-              '<button class="btn btnGhost" id="useNowBtn" type="button" style="display:none">Usar agora</button>'
-          )
-
-          html = html.replace(
-              'document.querySelector("#useNowBtn").addEventListener("click", useNow);',
-              'document.querySelector("#useNowBtn")?.addEventListener("click", useNow);'
-          )
-
-          marker = 'function updateLiveClock() {'
-          countdown_fn = '''function updateLiveCountdowns() {
+          if 'function updateLiveCountdowns()' not in html:
+            fn = '''function updateLiveCountdowns() {
       document.querySelectorAll(".machineCard").forEach(card => {
         const machine = state.machines.find(item => item.id === card.dataset.id);
         if (!machine) return;
@@ -98,20 +93,27 @@ jobs:
         const remainingText = finished ? "Previsão atingida" : formatMinutes(calc.restMin);
         const miniRest = card.querySelector('[data-role="miniRest"]');
         const projectionRest = card.querySelector('[data-role="projectionRest"]');
+        const badge = card.querySelector('[data-role="statusBadge"]');
+
         if (miniRest) miniRest.textContent = finished ? remainingText : `${remainingText} restantes`;
         if (projectionRest) projectionRest.textContent = remainingText;
+        if (finished && badge) {
+          badge.textContent = "Previsão atingida";
+          badge.className = "badge ok";
+        }
       });
     }
 
     '''
-          html = html.replace(marker, countdown_fn + marker)
+            html = html.replace('function updateLiveClock() {', fn + 'function updateLiveClock() {')
 
           html = html.replace(
-              'setInterval(updateLiveClock, 1000);\n    render();',
-              'setInterval(() => { updateLiveClock(); updateLiveCountdowns(); }, 1000);\n    setInterval(render, 60000);\n    render();'
+            'setInterval(updateLiveClock, 1000);\n    render();',
+            'setInterval(() => { updateLiveClock(); updateLiveCountdowns(); }, 1000);\n    render();'
           )
 
-          anti_zoom = '''
+          if 'document.addEventListener("gesturestart"' not in html:
+            anti_zoom = '''
     document.addEventListener("gesturestart", event => event.preventDefault(), { passive: false });
     document.addEventListener("gesturechange", event => event.preventDefault(), { passive: false });
     document.addEventListener("gestureend", event => event.preventDefault(), { passive: false });
@@ -121,31 +123,26 @@ jobs:
       if (now - lastTouchEnd <= 300) event.preventDefault();
       lastTouchEnd = now;
     }, { passive: false });
+
 '''
-          html = html.replace('    updateLiveClock();', anti_zoom + '\n    updateLiveClock();', 1)
+            html = html.replace('    updateLiveClock();', anti_zoom + '    updateLiveClock();', 1)
 
           html = html.replace('Tempo da Linha | VENANC Tools V6', 'Tempo da Linha | VENANC Tools V7')
-
-          Path('index.html').write_text(html, encoding='utf-8')
+          path.write_text(html, encoding='utf-8')
           Path('write-check.txt').unlink(missing_ok=True)
           PY
 
-      - name: Validar JavaScript básico
+      - name: Validar alterações
         run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          text = Path('index.html').read_text(encoding='utf-8')
-          assert 'baseAt:' in text
-          assert 'updateLiveCountdowns' in text
-          assert 'user-scalable=no' in text
-          assert 'lines.join("\\n")' in text or "lines.join('\\n')" in text
-          print('Validação concluída')
-          PY
+          grep -q 'baseAt:' index.html
+          grep -q 'updateLiveCountdowns' index.html
+          grep -q 'user-scalable=no' index.html
+          grep -q 'gesturestart' index.html
 
-      - name: Publicar arquivos
+      - name: Publicar
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add index.html write-check.txt .github/workflows/import-and-improve.yml
-          git commit -m "Importa app e adiciona horário-base, countdown e bloqueio de zoom" || exit 0
+          git add -A
+          git commit -m "Adiciona horário-base por máquina, countdown e bloqueio de zoom" || exit 0
           git push
